@@ -159,6 +159,7 @@ def render_team(report: TeamReport, fmt: str) -> str:
     if fmt == "json":
         data = asdict(report)
         data["mode"] = report.mode
+        data["backend"] = report.snapshots[0].comparison.backend
         data["total_findings"] = report.total
         data["attribution_note"] = "Snapshot matches are evidence of similarity, not authorship."
         for item, group in zip(data["groups"], report.groups, strict=True):
@@ -172,7 +173,7 @@ def render_team(report: TeamReport, fmt: str) -> str:
         raise ValueError(f"Unsupported report format: {fmt}")
     heading = "# " if fmt == "markdown" else ""
     lines = [
-        heading + "DBDiff contributor comparison",
+        heading + f"DBDiff {report.snapshots[0].comparison.backend} contributor comparison",
         "",
         "Snapshot matches are not verified authorship.",
         "Counts are schema findings, not distinct objects or activity over time.",

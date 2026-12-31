@@ -4,14 +4,15 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dbdiff"
-version = "0.3.0"
-description = "Read-only SQLite schema comparison TUI"
+version = "0.4.0"
+description = "Read-only SQLite and PostgreSQL schema comparison TUI"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 dependencies = ["textual>=7.5,<8"]
 
 [project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2,<4"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
