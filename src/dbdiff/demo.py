@@ -1,9 +1,11 @@
 """Temporary reproducible databases for the built-in demo."""
-from contextlib import contextmanager
-from pathlib import Path
+
 import sqlite3
 import tempfile
-from typing import Iterator
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
 
 @contextmanager
 def demo_databases() -> Iterator[tuple[str, str]]:
@@ -23,7 +25,8 @@ def demo_databases() -> Iterator[tuple[str, str]]:
             FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE);
         CREATE INDEX idx_orders_customer ON orders(customer_id);
         CREATE INDEX idx_orders_created ON orders(created_at);
-        CREATE TABLE products (id INTEGER PRIMARY KEY, price REAL);
+        CREATE TABLE products (id INTEGER PRIMARY KEY, price REAL CHECK (price >= 0));
+        CREATE TRIGGER audit_orders AFTER INSERT ON orders BEGIN SELECT NEW.id; END;
         """
         for path, sql in ((source, before), (target, after)):
             with sqlite3.connect(path) as conn:

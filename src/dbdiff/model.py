@@ -1,6 +1,8 @@
 """Immutable metadata and comparison models."""
+
 from dataclasses import dataclass
 from typing import Literal
+
 
 @dataclass(frozen=True)
 class Column:
@@ -10,6 +12,7 @@ class Column:
     default: str | None
     primary_key_position: int
     hidden: int = 0
+
 
 @dataclass(frozen=True)
 class ForeignKey:
@@ -21,6 +24,7 @@ class ForeignKey:
     on_delete: str
     match: str
 
+
 @dataclass(frozen=True)
 class Index:
     name: str
@@ -29,6 +33,8 @@ class Index:
     partial: bool
     columns: tuple[str | None, ...]
     definition: str | None
+    key_details: tuple[tuple[str | None, str | None, bool], ...] = ()
+
 
 @dataclass(frozen=True)
 class Table:
@@ -40,15 +46,19 @@ class Table:
     strict: bool = False
     without_rowid: bool = False
 
+
 @dataclass(frozen=True)
 class View:
     name: str
     definition: str | None
 
+
 @dataclass(frozen=True)
 class Schema:
     tables: tuple[Table, ...]
     views: tuple[View, ...]
+    triggers: tuple[View, ...] = ()
+
 
 @dataclass(frozen=True)
 class Change:
@@ -58,6 +68,7 @@ class Change:
     before: str | None = None
     after: str | None = None
 
+
 @dataclass(frozen=True)
 class Comparison:
     source: str
@@ -66,5 +77,7 @@ class Comparison:
 
     @property
     def counts(self) -> dict[str, int]:
-        return {status: sum(c.status == status for c in self.changes)
-                for status in ("added", "removed", "modified")}
+        return {
+            status: sum(c.status == status for c in self.changes)
+            for status in ("added", "removed", "modified")
+        }
