@@ -1,3 +1,3 @@
-"""DBDiff: read-only SQLite schema comparison."""
+"""DBDiff: read-only SQLite and PostgreSQL schema comparison."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"

@@ -1,11 +1,11 @@
-# DBDiff v0.3.0
+# DBDiff v0.4.0
 
-A keyboard-first SQLite schema comparison tool built with Python and Textual.
+A keyboard-first SQLite and PostgreSQL schema comparison tool built with Python and Textual.
 Designed for Linux and tmux, with a clean Codelex-inspired dark theme.
 
 ## Install
 
-Requires Python 3.10+ and SQLite 3.37+.
+Requires Python 3.10+ and SQLite 3.37+ for SQLite mode. PostgreSQL mode requires PostgreSQL 14+ and the optional driver.
 
 ```bash
 git clone https://github.com/j-verb/dbdiff.git
@@ -18,7 +18,7 @@ dbdiff
 ```
 
 If testing the development branch before merging, run
-`git switch feat/sqlite-v0.3` before installing.
+`git switch feat/postgres-v0.4` before installing.
 
 ## Use
 
@@ -55,7 +55,86 @@ inputs; / focuses search; e opens Export; c opens Contributors; Escape returns f
 q quits outside text inputs. Status filtering and case-insensitive search
 apply across the comparison tabs.
 
-## Contributor comparison (v0.3)
+## PostgreSQL (v0.4)
+
+Install the optional driver in your existing virtual environment:
+
+```bash
+python -m pip install -e '.[dev,postgres]'
+```
+
+The two arguments in PostgreSQL mode are **environment variable names** containing
+libpq connection strings, not raw DSNs. For a local server with an existing role
+and database names, for example:
+
+```bash
+export DBDIFF_SOURCE='dbname=development'
+export DBDIFF_TARGET='dbname=staging'
+dbdiff --postgres DBDIFF_SOURCE DBDIFF_TARGET
+dbdiff --postgres DBDIFF_SOURCE DBDIFF_TARGET --schema public --schema inventory
+dbdiff --postgres DBDIFF_SOURCE DBDIFF_TARGET --format markdown --output pg-diff.md
+```
+
+Use a read-only, least-privilege role and standard libpq connection configuration
+(e.g. a protected password file or a connection service); avoid putting passwords
+on the shell command line. Only reference names such as DBDIFF_SOURCE appear in
+connection labels and driver error messages. Metadata definitions themselves may
+contain sensitive information; review exports before sharing them. For remote
+connections, use server-appropriate TLS settings (prefer certificate verification).
+
+### Try the PostgreSQL example
+
+On a local PostgreSQL instance, using a development role allowed to create databases,
+create two **new disposable databases** and load the example schemas:
+
+```bash
+createdb dbdiff_before
+createdb dbdiff_after
+psql -v ON_ERROR_STOP=1 -d dbdiff_before -f examples/postgres_before.sql
+psql -v ON_ERROR_STOP=1 -d dbdiff_after -f examples/postgres_after.sql
+export DBDIFF_SOURCE='dbname=dbdiff_before'
+export DBDIFF_TARGET='dbname=dbdiff_after'
+dbdiff --postgres DBDIFF_SOURCE DBDIFF_TARGET
+```
+
+Do not load these examples into existing application databases. They create schema
+objects, whereas DBDiff itself only reads metadata.
+
+### PostgreSQL coverage
+
+- Selected schemas (default public), ordinary/partitioned tables and column
+  types, order, defaults, nullability, identity and generated expressions.
+- Named primary, unique, foreign key, check, exclusion and supported not-null constraints.
+- Index definitions and validity; normal/materialized views, non-internal triggers.
+- Sequence configuration (never current values) and enum labels/order.
+- Schema-qualified names, including quoted identifiers.
+- The same interface, searches, contributor grouping and report exports as SQLite.
+
+The catalog is read in a read-only REPEATABLE READ transaction per connection,
+with a restricted search path, statement/lock timeouts and no application-row
+queries. Transactions are closed after reading. The two databases cannot be
+captured at the same instant automatically: compare stable schema versions.
+PG migration preview is a comment-only metadata review (not synthesized SQL).
+No cross-engine comparison. Functions/routines, trigger function bodies, grants,
+roles, ownership, policies, foreign tables, extensions and other catalog features
+are not comprehensively compared. Catalog deparsing/formatting and version-specific
+representation can yield extra changes; constraint-backed indexes and columns of
+new tables can each appear as separate findings. An absent selected schema is
+reported as an addition/removal; if neither database contains a selected schema,
+the ordinary comparison fails rather than silently reporting equality.
+
+For contributor comparisons in PostgreSQL, replace each snapshot filename with
+a distinct DSN environment reference, for example:
+
+```bash
+dbdiff --postgres DBDIFF_BASE DBDIFF_TARGET --contributor 'Alice=ALICE_DSN' --contributor 'Bob=BOB_DSN'
+```
+
+As with SQLite, matching is based on separately supplied baseline and snapshot
+catalogs, not verified authorship. Different environment variable names do not
+guarantee different databases; ensure the references point at the intended versions.
+
+## Contributor comparison (v0.3+)
 
 Run the built-in team demonstration:
 
@@ -130,7 +209,7 @@ migration authorship and database auditing are planned future features.
   UNIQUE constraints use SQLite-generated index signatures; deferral, collations
   and other unmodeled details are visible through raw DDL changes.
 - Virtual tables and extension-defined modules are not comprehensively supported.
-  SQLite shadow tables are excluded. PostgreSQL is not yet supported.
+  SQLite shadow tables are excluded. See PostgreSQL coverage above for that backend.
 
 ## Development
 
@@ -142,11 +221,14 @@ python -m pytest -q
 
 Tests cover metadata, constraint differences, safe export, WAL rejection, the
 non-executable migration preview, and headless Textual interaction tests, contributor grouping, overlap detection, and team report export.
-CI tests Python 3.10, 3.12 and 3.13.
+CI tests Python 3.10, 3.12 and 3.13 and live PostgreSQL 14/16.
+The live integration test uses DBDIFF_TEST_PG_DSN only when set to a disposable
+admin connection; it creates and drops uniquely named test databases and a role.
+Never point it at production.
 
 ## Roadmap
 
-- PostgreSQL support.
+- Additional PostgreSQL catalog coverage and SQL Server support.
 - More detailed migration suggestions with dependency analysis and validation.
 - Normalization-aware comparisons and integration with SchemaLens.
 

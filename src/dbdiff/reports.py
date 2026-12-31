@@ -8,10 +8,18 @@ from .model import Change, Comparison
 
 CATEGORIES = {
     "overview": None,
-    "tables": {"table", "table options", "view", "trigger"},
+    "tables": {"schema", "table", "table options", "view", "trigger", "sequence", "enum"},
     "columns": {"column", "column order"},
     "indexes": {"index"},
-    "constraints": {"foreign key", "unique", "check", "primary key"},
+    "constraints": {
+        "foreign key",
+        "unique",
+        "check",
+        "primary key",
+        "exclusion",
+        "not null",
+        "constraint",
+    },
     "sql": {"table SQL", "table", "view", "trigger", "index"},
 }
 FORMATS = ("json", "markdown", "text", "migration")
@@ -21,6 +29,8 @@ def filtered_changes(
     result: Comparison, category: str = "overview", status: str = "all", search: str = ""
 ) -> tuple[Change, ...]:
     kinds = CATEGORIES[category]
+    if result.backend == "PostgreSQL" and category == "sql":
+        kinds = None  # unified catalog-definition diff for all PG object kinds
     query = search.casefold().strip()
     return tuple(
         c
@@ -34,7 +44,7 @@ def filtered_changes(
 def migration_preview(result: Comparison) -> str:
     """This is deliberately NOT an executable migration or dependency plan."""
     lines = [
-        "-- DBDiff REVIEW ONLY: source -> target",
+        f"-- DBDiff {result.backend} REVIEW ONLY: source -> target",
         "-- All lines are comments. No migration is executed or validated.",
         "-- Verify dependencies, data preservation, backups and business rules.",
         "-- Changed/removed objects require manual planning; no DROP is generated.",
@@ -43,7 +53,13 @@ def migration_preview(result: Comparison) -> str:
     for c in result.changes:
         # JSON escaping keeps identifiers with embedded newlines on a single comment line.
         lines.append(f"-- {c.status.upper()} {c.kind}: {json.dumps(c.path)}")
-        if c.status == "added" and c.kind in {"table", "index", "view", "trigger"} and c.after:
+        if result.backend == "PostgreSQL":
+            lines.append("-- Manual review required; catalog metadata, not executable DDL.")
+            for tag, value in (("SOURCE", c.before), ("TARGET", c.after)):
+                if value:
+                    lines.append("-- " + tag)
+                    lines.extend("-- " + line for line in value.splitlines())
+        elif c.status == "added" and c.kind in {"table", "index", "view", "trigger"} and c.after:
             lines.append("-- Candidate target DDL (inspect dependencies and side effects):")
             lines.extend("-- " + line for line in c.after.splitlines())
         else:
@@ -64,7 +80,7 @@ def render_report(result: Comparison, fmt: str) -> str:
     # Indented Markdown code blocks safely display arbitrary catalog text.
     counts = result.counts
     header = [
-        "DBDiff - SQLite schema comparison",
+        f"DBDiff - {result.backend} schema comparison",
         f"Source: {result.source}",
         f"Target: {result.target}",
         " · ".join(f"{v} {k}" for k, v in counts.items()),

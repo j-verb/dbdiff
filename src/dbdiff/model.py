@@ -74,6 +74,7 @@ class Comparison:
     source: str
     target: str
     changes: tuple[Change, ...]
+    backend: str = "SQLite"
 
     @property
     def counts(self) -> dict[str, int]:

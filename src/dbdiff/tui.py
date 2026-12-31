@@ -28,7 +28,7 @@ COLORS = {"added": "#9ece6a", "removed": "#f7768e", "modified": "#e0af68"}
 
 
 class DBDiffApp(App[None]):
-    TITLE = "DBDiff 0.3.0"
+    TITLE = "DBDiff 0.4.0"
     SUB_TITLE = "SQLite · read only"
     CSS = """
     Screen { background: #101820; color: #c0caf5; }
@@ -74,6 +74,7 @@ class DBDiffApp(App[None]):
     def __init__(self, comparison: Comparison, team: TeamReport | None = None) -> None:
         super().__init__()
         self.comparison = comparison
+        self.sub_title = f"{comparison.backend} · read only"
         self.team = team
         self.team_group = 0
         self.team_findings: tuple[Finding, ...] = ()

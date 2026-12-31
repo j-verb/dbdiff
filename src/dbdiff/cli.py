@@ -11,14 +11,25 @@ from .sqlite import SchemaReadError, load_schema
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Compare two SQLite schemas (read only)")
+    parser = argparse.ArgumentParser(description="Compare SQLite or PostgreSQL schemas (read only)")
     parser.add_argument("source", nargs="?")
     parser.add_argument("target", nargs="?")
+    parser.add_argument(
+        "--postgres",
+        action="store_true",
+        help="PostgreSQL mode: source/target are DSN environment variable names",
+    )
+    parser.add_argument(
+        "--schema",
+        action="append",
+        default=[],
+        help="PostgreSQL schema to inspect (repeat; default public)",
+    )
     parser.add_argument(
         "--contributor",
         action="append",
         default=[],
-        metavar="NAME=FILE",
+        metavar="NAME=SNAPSHOT",
         help="Independent snapshot against source baseline (repeat)",
     )
     parser.add_argument("--team-demo", action="store_true", help="Show contributor demo")
@@ -33,6 +44,26 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("specify both databases, or neither for a demo")
     if args.output and not fmt:
         parser.error("--output requires --format or --json")
+    if args.schema and not args.postgres:
+        parser.error("--schema requires --postgres")
+    if args.postgres:
+        if args.team_demo or not args.source:
+            parser.error("--postgres requires a source environment variable; no live demo")
+        from .postgres import valid_ref, validate_schemas
+
+        try:
+            schemas = validate_schemas(tuple(args.schema or ["public"]))
+            named = [parse_spec(spec) for spec in args.contributor]
+            refs = [args.source, *(ref for _, ref in named)]
+            if args.target:
+                refs.append(args.target)
+            if not all(valid_ref(ref) for ref in refs):
+                raise ValueError("In PostgreSQL mode supply environment variable names, not DSNs")
+        except ValueError as exc:
+            parser.error(str(exc))
+        if not args.target and not named:
+            parser.error("--postgres requires a target or contributor snapshots")
+        return _run_pg(args.source, args.target, named, schemas, fmt, args.output)
     if args.team_demo:
         if args.source or args.target or args.contributor:
             parser.error("--team-demo cannot be combined with database arguments")
@@ -54,6 +85,52 @@ def main(argv: list[str] | None = None) -> int:
         with demo_databases() as (source, target):
             return _run(source, target, fmt, args.output, demo=True)
     return _run(args.source, args.target, fmt, args.output)
+
+
+def _run_pg(
+    source: str,
+    target: str | None,
+    named: list[tuple[str, str]],
+    schemas: tuple[str, ...],
+    fmt: str | None,
+    output: str | None,
+) -> int:
+    from .postgres import build_pg_team, compare_pg, load_pg_snapshot
+
+    try:
+        if named:
+            team = build_pg_team(source, named, target, schemas)
+            if fmt:
+                if output:
+                    write_team(output, team, fmt)
+                else:
+                    print(render_team(team, fmt), end="")
+            else:
+                from .tui import DBDiffApp
+
+                comparison = (
+                    team.target if team.target is not None else team.snapshots[0].comparison
+                )
+                DBDiffApp(comparison, team=team).run()
+        else:
+            assert target is not None
+            before, after = load_pg_snapshot(source, schemas), load_pg_snapshot(target, schemas)
+            if not before.objects and not after.objects:
+                raise SchemaReadError("No selected PostgreSQL schemas found in either database")
+            result = compare_pg(before, after, source, target)
+            if fmt:
+                if output:
+                    write_report(output, result, fmt)
+                else:
+                    print(render_report(result, fmt), end="")
+            else:
+                from .tui import DBDiffApp
+
+                DBDiffApp(result).run()
+    except (SchemaReadError, OSError, ValueError) as exc:
+        print(f"dbdiff: {exc}", file=sys.stderr)
+        return 2
+    return 0
 
 
 def _run_team(
