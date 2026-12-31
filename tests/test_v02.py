@@ -127,7 +127,7 @@ def test_tui_tabs_filter_and_export(tmp_path: Path) -> None:
             app = DBDiffApp(result)
             async with app.run_test(size=(120, 36)) as pilot:
                 await pilot.pause()
-                table = app.query_one(DataTable)
+                table = app.query_one("#changes", DataTable)
                 assert table.row_count == len(result.changes)
                 tabs = app.query_one(Tabs)
                 tabs.active = "columns"

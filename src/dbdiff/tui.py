@@ -9,6 +9,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import DataTable, Footer, Header, Input, Label, Select, Static, Tab, Tabs
 
+from .contributors import Finding, TeamReport, write_team
 from .model import Comparison
 from .reports import FORMATS, filtered_changes, migration_preview, write_report
 
@@ -19,6 +20,7 @@ TABS = (
     ("Indexes", "indexes"),
     ("Constraints", "constraints"),
     ("SQL Diff", "sql"),
+    ("Contributors", "contributors"),
     ("Migration", "migration"),
     ("Export", "export"),
 )
@@ -26,7 +28,7 @@ COLORS = {"added": "#9ece6a", "removed": "#f7768e", "modified": "#e0af68"}
 
 
 class DBDiffApp(App[None]):
-    TITLE = "DBDiff 0.2.0"
+    TITLE = "DBDiff 0.3.0"
     SUB_TITLE = "SQLite · read only"
     CSS = """
     Screen { background: #101820; color: #c0caf5; }
@@ -47,6 +49,12 @@ class DBDiffApp(App[None]):
     #special { height: 1fr; border: round #374659; padding: 1; }
     #export-panel { height: 1fr; padding: 1; }
     #export-format { width: 1fr; }
+    #team-panel { height: 1fr; }
+    #team-note { height: 2; color: #a9b1d6; padding: 0 1; }
+    #team-summary { height: 7; border: round #374659; }
+    #team-findings { height: 6; border: round #374659; }
+    #team-detail { height: 1fr; min-height: 6; border: round #374659; padding: 0 1; }
+    #team-hint { padding: 1; }
     DataTable { background: #101820; }
     DataTable > .datatable--cursor { background: #26374a; }
     Footer { background: #182433; }
@@ -59,12 +67,16 @@ class DBDiffApp(App[None]):
         Binding("]", "next_tab", "Next tab"),
         Binding("[", "previous_tab", "Prev tab"),
         Binding("e", "export", "Export"),
+        Binding("c", "contributors", "Team"),
         Binding("escape", "table_focus", "Results"),
     ]
 
-    def __init__(self, comparison: Comparison) -> None:
+    def __init__(self, comparison: Comparison, team: TeamReport | None = None) -> None:
         super().__init__()
         self.comparison = comparison
+        self.team = team
+        self.team_group = 0
+        self.team_findings: tuple[Finding, ...] = ()
         self.visible_changes = comparison.changes
         self.category = "overview"
 
@@ -99,12 +111,51 @@ class DBDiffApp(App[None]):
                     yield Static("", id="after")
             with VerticalScroll(id="unified"):
                 yield Static("", id="diff")
+        with VerticalScroll(id="team-panel"):
+            if self.team is None:
+                yield Static(
+                    "No contributor snapshots supplied. Run dbdiff --team-demo or use "
+                    "--contributor 'Name=snapshot.db' twice with a common baseline.",
+                    id="team-hint",
+                )
+            else:
+                mode = (
+                    "Target findings · exact snapshot matches, not proof of authorship"
+                    if self.team.target
+                    else "Independent snapshot findings · shared findings counted per snapshot"
+                )
+                yield Label(
+                    Text(
+                        f"{mode}\n{self.team.total} findings · "
+                        f"{len(self.team.overlaps)} overlapping object keys"
+                    ),
+                    id="team-note",
+                )
+                yield DataTable(id="team-summary", cursor_type="row")
+                yield DataTable(id="team-findings", cursor_type="row")
+                with VerticalScroll(id="team-detail"):
+                    yield Static("", id="team-detail-body")
         with VerticalScroll(id="special"):
-            yield Static(Text(migration_preview(self.comparison)), id="preview")
+            yield Static(
+                Text(
+                    "Supply a target snapshot for a team migration preview."
+                    if self.team and self.team.target is None
+                    else migration_preview(self.comparison)
+                ),
+                id="preview",
+            )
         with Vertical(id="export-panel"):
-            yield Label("Export the complete comparison (not just filtered results).")
+            yield Label(
+                "Export all contributor findings and snapshots (or target migration preview)."
+                if self.team
+                else "Export the complete comparison (not just filtered results)."
+            )
             yield Select(
-                [(v.title(), v) for v in FORMATS],
+                [
+                    (v.title(), v)
+                    for v in FORMATS
+                    if not (self.team and self.team.target is None and v == "migration")
+                ],
                 value="json",
                 allow_blank=False,
                 id="export-format",
@@ -114,15 +165,54 @@ class DBDiffApp(App[None]):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.query_one(DataTable).add_columns("Change", "Kind", "Object")
-        self.show_category("overview")
-        self.query_one(DataTable).focus()
+        self.query_one("#changes", DataTable).add_columns("Change", "Kind", "Object")
+        if self.team is not None:
+            summary = self.query_one("#team-summary", DataTable)
+            summary.add_columns("Contributor / match", "+", "~", "-", "Total", "Share", "Bar")
+            for i, group in enumerate(self.team.groups):
+                counts = group.counts
+                percent = self.team.share(group)
+                fill = round(percent * 12 / 100)
+                if percent and not fill:
+                    fill = 1
+                style = (
+                    "#a9b1d6"
+                    if group.classification == "no snapshot match"
+                    else "#e0af68"
+                    if group.classification == "multiple snapshot matches"
+                    else "#73daca"
+                )
+                name = group.name
+                if group.classification == "single snapshot match":
+                    name = "Match: " + name
+                bar = Text("█" * fill, style=style)
+                bar.append("░" * (12 - fill), style="#374659")
+                summary.add_row(
+                    Text(name),
+                    Text(str(counts["added"]), style=COLORS["added"]),
+                    Text(str(counts["modified"]), style=COLORS["modified"]),
+                    Text(str(counts["removed"]), style=COLORS["removed"]),
+                    str(len(group.findings)),
+                    f"{percent:.1f}%",
+                    bar,
+                    key=str(i),
+                )
+            self.query_one("#team-findings", DataTable).add_columns("Change", "Kind", "Object")
+            self.query_one(Tabs).active = "contributors"
+            self.show_category("contributors")
+            summary.focus()
+        else:
+            self.show_category("overview")
+            self.query_one("#changes", DataTable).focus()
 
     def show_category(self, category: str) -> None:
         self.category = category
-        special = category in {"migration", "export"}
-        self.query_one("#filters").display = not special
+        special = category in {"migration", "export", "contributors"}
+        self.query_one("#filters").display = not special or (
+            category == "contributors" and self.team is not None
+        )
         self.query_one("#results").display = not special
+        self.query_one("#team-panel").display = category == "contributors"
         self.query_one("#special").display = category == "migration"
         self.query_one("#export-panel").display = category == "export"
         self.query_one("#details").display = category != "sql"
@@ -131,18 +221,24 @@ class DBDiffApp(App[None]):
             self.refresh_results()
         elif category == "export":
             self.query_one("#export-path", Input).focus()
+        elif category == "contributors" and self.team is not None:
+            self.refresh_team()
+            self.query_one("#team-summary", DataTable).focus()
 
     def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
         if event.tab.id and self.is_mounted:
             self.show_category(event.tab.id)
 
     def refresh_results(self) -> None:
+        if self.category == "contributors":
+            self.refresh_team()
+            return
         if self.category in {"migration", "export"}:
             return
         status = self.query_one("#status", Select).value
         search = self.query_one("#search", Input).value
         self.visible_changes = filtered_changes(self.comparison, self.category, str(status), search)
-        table = self.query_one(DataTable)
+        table = self.query_one("#changes", DataTable)
         table.clear()
         for i, change in enumerate(self.visible_changes):
             symbol = {"added": "+", "removed": "−", "modified": "~"}[change.status]
@@ -169,8 +265,81 @@ class DBDiffApp(App[None]):
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         key = event.row_key.value
-        if key is not None and 0 <= int(key) < len(self.visible_changes):
-            self.show_change(int(key))
+        if key is None:
+            return
+        index = int(key)
+        if event.data_table.id == "team-summary" and self.team is not None:
+            if 0 <= index < len(self.team.groups):
+                self.team_group = index
+                self.refresh_team()
+        elif event.data_table.id == "team-findings":
+            if 0 <= index < len(self.team_findings):
+                self.show_team_finding(index)
+        elif event.data_table.id == "changes" and 0 <= index < len(self.visible_changes):
+            self.show_change(index)
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        if event.data_table.id == "team-summary":
+            self.query_one("#team-findings", DataTable).focus()
+
+    def refresh_team(self) -> None:
+        if self.team is None or self.category != "contributors":
+            return
+        status = str(self.query_one("#status", Select).value)
+        query = self.query_one("#search", Input).value.casefold().strip()
+        group = self.team.groups[self.team_group]
+        self.team_findings = tuple(
+            f
+            for f in group.findings
+            if (status == "all" or f.change.status == status)
+            and query
+            in " ".join(
+                (
+                    f.change.path,
+                    f.change.kind,
+                    f.change.before or "",
+                    f.change.after or "",
+                    *f.candidates,
+                )
+            ).casefold()
+        )
+        table = self.query_one("#team-findings", DataTable)
+        table.clear()
+        for i, finding in enumerate(self.team_findings):
+            c = finding.change
+            symbol = {"added": "+", "removed": "−", "modified": "~"}[c.status]
+            table.add_row(
+                Text(symbol, style=COLORS[c.status]), Text(c.kind), Text(c.path), key=str(i)
+            )
+        self.show_team_finding(0 if self.team_findings else None)
+
+    def show_team_finding(self, index: int | None) -> None:
+        if self.team is None:
+            return
+        group = self.team.groups[self.team_group]
+        detail = Text(
+            f"{group.name} · {group.classification} · "
+            f"{len(self.team_findings)}/{len(group.findings)} findings\n",
+            style="#73daca",
+        )
+        if index is not None:
+            f = self.team_findings[index]
+            c = f.change
+            detail.append(f"{c.status.upper()} {c.kind} · {c.path}\n", style=COLORS[c.status])
+            detail.append("Snapshot matches: " + (", ".join(f.candidates) or "none") + "\n")
+            detail.append("BEFORE\n" + (c.before or "—") + "\n")
+            detail.append("AFTER\n" + (c.after or "—") + "\n")
+        else:
+            detail.append("No matching findings.\n")
+        detail.append("\nOVERLAPS (review; not proven conflicts)\n", style="#e0af68")
+        for overlap in self.team.overlaps:
+            detail.append(
+                f"{overlap.kind} {overlap.path}: {overlap.classification} "
+                f"({', '.join(overlap.contributors)})\n"
+            )
+        if not self.team.overlaps:
+            detail.append("None detected.\n")
+        self.query_one("#team-detail-body", Static).update(detail)
 
     def show_change(self, index: int) -> None:
         change = self.visible_changes[index]
@@ -206,29 +375,45 @@ class DBDiffApp(App[None]):
             if not event.value.strip():
                 raise ValueError("Enter a new report filename")
             fmt = str(self.query_one("#export-format", Select).value)
-            write_report(event.value, self.comparison, fmt)
+            if self.team is not None:
+                write_team(event.value, self.team, fmt)
+            else:
+                write_report(event.value, self.comparison, fmt)
             message = f"Saved {event.value}"
         except (OSError, ValueError) as exc:
             message = f"Export failed: {exc}"
         self.query_one("#export-message", Static).update(Text(message))
 
     def action_down(self) -> None:
-        if self.category not in {"migration", "export"}:
-            self.query_one(DataTable).action_cursor_down()
+        if self.category == "contributors":
+            if isinstance(self.focused, DataTable):
+                self.focused.action_cursor_down()
+        elif self.category not in {"migration", "export"}:
+            self.query_one("#changes", DataTable).action_cursor_down()
 
     def action_up(self) -> None:
-        if self.category not in {"migration", "export"}:
-            self.query_one(DataTable).action_cursor_up()
+        if self.category == "contributors":
+            if isinstance(self.focused, DataTable):
+                self.focused.action_cursor_up()
+        elif self.category not in {"migration", "export"}:
+            self.query_one("#changes", DataTable).action_cursor_up()
 
     def action_search(self) -> None:
-        if self.category not in {"migration", "export"}:
+        if self.category not in {"migration", "export"} and (
+            self.category != "contributors" or self.team is not None
+        ):
             self.query_one("#search", Input).focus()
 
     def action_table_focus(self) -> None:
-        if self.category not in {"migration", "export"}:
-            self.query_one(DataTable).focus()
+        if self.category == "contributors" and self.team is not None:
+            self.query_one("#team-summary", DataTable).focus()
+        elif self.category not in {"migration", "export", "contributors"}:
+            self.query_one("#changes", DataTable).focus()
         else:
             self.query_one(Tabs).focus()
+
+    def action_contributors(self) -> None:
+        self.query_one(Tabs).active = "contributors"
 
     def action_export(self) -> None:
         self.query_one(Tabs).active = "export"
